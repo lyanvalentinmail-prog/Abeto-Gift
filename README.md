@@ -33,7 +33,7 @@ Los JSON se crean junto al script y se ajustan a permisos privados cuando el sis
    Si ya tienes el proyecto descargado, entra a su carpeta y ejecuta directamente el último comando. No hay dependencias Python obligatorias para el menú y el modo de uso manual.
 3. Elige **1** e introduce el enlace HTTPS de tu árbol Abeto. El enlace se conserva en `config.json` y puedes cambiarlo repitiendo el paso.
 4. Usa **3** para ver mensajes y **4** para agregar o borrar mensajes.
-5. En el navegador de Android abre el árbol, personaliza el regalo y revisa todo antes de enviarlo. En **5**, si no hay navegador Chrome con DevTools disponible, el programa no enviará nada y te indicará el error; puedes completar el flujo manualmente en el navegador. No compartas el puerto de depuración de un navegador.
+5. En Android, el flujo automatizado necesita una instancia Chrome accesible por CDP (no siempre disponible en Termux); si no la tienes, completa el proceso manualmente en el navegador. No compartas el puerto de depuración.
 
 ## Navegador con DevTools (opcional, para escritorio/Chrome accesible)
 
@@ -45,7 +45,7 @@ python -m pip install websocket-client
 python abeto_gift_bot.py
 ```
 
-También se puede indicar otra URL de endpoint mediante `ABETO_CDP`, por ejemplo `ABETO_CDP=http://127.0.0.1:9222`. La automatización navega al árbol guardado, enumera controles visibles y opciones observadas en la página; no fuerza una selección de envoltorio o decoración que no conoce. Personaliza y pega el mensaje en la página, revisa la vista previa que muestra el programa y confirma primero con `SI` y después con `ENVIAR`. Si no encuentra un botón de envío inequívoco, no hace clic y deja terminar manualmente.
+También se puede indicar otra URL de endpoint mediante `ABETO_CDP`, por ejemplo `ABETO_CDP=http://127.0.0.1:9222`. La opción 5 realiza el flujo solicitado con coincidencias sobre texto y controles visibles: «Dejar un regalo»; selección aleatoria entre las opciones reales visibles de Formas y Material (limitada a las opciones indicadas por el usuario); selección aleatoria entre opciones visibles de Color y Lazo; «Siguiente: tu mensaje»; nombre aleatorio y mensaje de la bolsa sin repetición. La vista previa se muestra antes de pedir `SI` como confirmación final para pulsar «Dejar bajo el árbol». Si una sección, campo u opción no se encuentra en la página real, el flujo se detiene sin enviar.
 
 **En Android/Termux:** Playwright no distribuye un navegador Chromium Android listo para instalar como en escritorio. Este proyecto evita recomendar una instalación de Playwright no compatible; usa el flujo manual del navegador Android. El endpoint CDP es solo para una instancia de Chrome que realmente exponga DevTools al mismo entorno.
 
@@ -58,4 +58,4 @@ También se puede indicar otra URL de endpoint mediante `ABETO_CDP`, por ejemplo
 5. Abrir/inspeccionar la página con el CDP opcional y pedir confirmación antes del envío.
 6. Salir.
 
-La opción 2 solo genera un mensaje; las opciones reales de personalización se consultan en la página con la opción 5 o se revisan manualmente. No genera ni envía regalos en segundo plano. Respeta los límites y las reglas de Abeto, y no uses automatización para evadir controles o límites del servicio.
+La opción 2 solo genera un mensaje; las opciones visibles de personalización se consultan en la página con la opción 5. La automatización no se ejecuta en segundo plano y exige confirmación manual justo antes del clic de envío. Respeta los límites y las reglas de Abeto; no uses automatización para evadir controles o límites del servicio.

@@ -172,27 +172,83 @@ def automation() -> None:
     if not url:
         print("Configura primero el enlace del árbol.")
         return
-    print("\nModo navegador: abre el árbol en una pestaña Chrome conectada a DevTools.")
-    print("Este programa inspecciona solo controles visibles del sitio actual; no presupone opciones.")
     try:
         ws_url, tab_url = discover_tab()
         client = CDP(ws_url)
+        client.call("Page.enable")
         if tab_url.rstrip("/") != url.rstrip("/"):
-            client.call("Page.enable")
             client.call("Page.navigate", {"url": url})
             time.sleep(4)
         client.call("Runtime.enable")
-        controls = client.evaluate(SNAPSHOT_JS) or []
-        if not controls:
-            print("No se encontraron controles visibles. Comprueba la página, inicia sesión si hace falta y reintenta.")
-            return
-        print("\nControles visibles detectados en Abeto:")
-        for c in controls:
-            details = f"[{c['i']}] {c['tag']} {c['type']} {c['label'] or c['text']}"
-            if c["options"]:
-                details += " — opciones: " + ", ".join(o["text"] for o in c["options"])
-            print(details[:300])
-        # Make a fresh gift message without replacement until the pool is exhausted.
+
+        # Coincidencias basadas en texto/controles visibles de la página en vivo.
+        # Las opciones pedidas se seleccionan solo si existen en la sección real.
+        click_text = r'''(wanted) => {
+          const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLocaleLowerCase();
+          const visible=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);
+          const els=[...document.querySelectorAll('button,[role="button"],a,input[type=button],input[type=submit]')].filter(visible);
+          const el=els.find(e=>norm(e.innerText||e.value||e.getAttribute('aria-label'))===norm(wanted));
+          if(!el) return false; el.click(); return true;
+        }'''
+        choose_category = r'''(category, fixedOptions) => {
+          const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLocaleLowerCase();
+          const visible=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);
+          const heading=[...document.querySelectorAll('h1,h2,h3,h4,legend,[role=heading],p,span,div')]
+            .filter(visible).find(e=>norm(e.innerText)===norm(category));
+          if(!heading) return {error:'No se encontró la sección «'+category+'»'};
+          let scope=heading.parentElement;
+          for(let p=heading.parentElement,depth=0;p&&depth<6;p=p.parentElement,depth++) {
+            const txt=norm(p.innerText);
+            const selectable=p.querySelectorAll('button,[role=button],[role=radio],label,input[type=radio],input[type=checkbox],option').length;
+            if(fixedOptions.length ? fixedOptions.filter(x=>txt.includes(norm(x))).length>=Math.min(2,fixedOptions.length) : selectable>0) {scope=p;break;}
+          }
+          const candidates=[...scope.querySelectorAll('button,[role=button],[role=radio],label,input[type=radio],input[type=checkbox],option')]
+            .filter(visible).map(e=>({e,text:(e.innerText||e.labels?.[0]?.innerText||e.getAttribute('aria-label')||e.value||'').trim()}))
+            .filter(x=>!fixedOptions.length || fixedOptions.some(o=>norm(o)===norm(x.text)));
+          const unique=[...new Map(candidates.map(x=>[norm(x.text),x])).values()];
+          const available=unique.map(x=>x.text).filter(Boolean);
+          if(!available.length) return {error:'No hay opciones reconocibles visibles para «'+category+'»'};
+          const selected=available[Math.floor(Math.random()*available.length)];
+          const choice=unique.find(x=>norm(x.text)===norm(selected));
+          choice.e.click(); return {selected,available};
+        }'''
+        fill_field = r'''(kind, value) => {
+          const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLocaleLowerCase();
+          const visible=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);
+          const fields=[...document.querySelectorAll('input:not([type=hidden]),textarea')].filter(visible);
+          const el=fields.find(e=>norm(e.placeholder)===norm(kind)||norm(e.getAttribute('aria-label'))===norm(kind)||
+            [...(e.labels||[])].some(l=>norm(l.innerText)===norm(kind)));
+          if(!el) return false;
+          const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value')?.set;
+          if(setter) setter.call(el,value); else el.value=value;
+          el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
+          return true;
+        }'''
+
+        def evaluate(function: str, *args: Any) -> Any:
+            encoded = ", ".join(json.dumps(x, ensure_ascii=False) for x in args)
+            return client.evaluate(f"({function})({encoded})")
+
+        def click_live(text: str) -> None:
+            if not evaluate(click_text, text):
+                raise RuntimeError(f'No se encontró el botón visible «{text}».')
+            time.sleep(1.2)
+
+        def pick(category: str, options: list[str] | None) -> None:
+            result = evaluate(choose_category, category, options or [])
+            if not isinstance(result, dict) or result.get('error'):
+                raise RuntimeError(result.get('error', f'No se pudo elegir {category}.') if isinstance(result, dict) else f'No se pudo elegir {category}.')
+            print(f"{category}: {result['selected']} (opciones visibles: {', '.join(result['available'])})")
+            time.sleep(0.8)
+
+        print("Abriendo formulario de regalo…")
+        click_live("Dejar un regalo")
+        pick("Formas", ["Cubo", "Alta", "Plana", "Sombrerera"])
+        pick("Material", ["Mate", "Brillante", "Metalizado", "Holografico", "Lunares", "Rayas", "Escocés", "Copos"])
+        pick("Color", None)
+        pick("Lazo", None)
+        click_live("Siguiente: tu mensaje")
+
         pool = read_json(APP_DIR / ".message_pool.json", [])
         all_messages = messages()
         pool = [m for m in pool if m in all_messages]
@@ -201,37 +257,23 @@ def automation() -> None:
             random.shuffle(pool)
         gift_message = pool.pop()
         save_json(APP_DIR / ".message_pool.json", pool)
-        print("\nMensaje seleccionado:", gift_message)
-        print("Personaliza los controles del sitio en el navegador. El bot no selecciona diseños a ciegas.")
-        input("Cuando hayas revisado y terminado la personalización en pantalla, pulsa Enter para mostrar vista previa…")
+        name = random.choice(["Alex", "Sofía", "Luca", "Valentina", "Noah", "Camila", "Mateo", "Emma", "Nico", "Martina"])
+        if not evaluate(fill_field, "Tu nombre", name):
+            raise RuntimeError('No se encontró el campo visible «Tu nombre».')
+        if not evaluate(fill_field, "Tu mensaje", gift_message):
+            raise RuntimeError('No se encontró el campo visible «Tu mensaje».')
         preview = client.evaluate("({title:document.title,url:location.href,text:(document.body.innerText||'').slice(0,5000)})")
-        print("\n--- VISTA PREVIA (página real) ---")
-        print("Título:", preview.get("title"), "\nURL:", preview.get("url"))
-        print(preview.get("text", "")[:3500])
-        print("\nMensaje para pegar en el campo del formulario:", gift_message)
-        print("\nImportante: inspecciona el mensaje y el diseño en la pestaña antes de continuar.")
-        if input("¿Confirmas que el regalo está listo y quieres buscar el botón de envío? Escribe SI: ").strip() != "SI":
+        print("\n--- VISTA PREVIA ---")
+        print("Nombre:", name, "\nMensaje:", gift_message)
+        print("Página:", preview.get("title"), "|", preview.get("url"))
+        if input("Revisa el regalo en el navegador. ¿Continuar al envío? Escribe SI: ").strip() != "SI":
             print("Cancelado; no se envió nada.")
             return
-        buttons = client.evaluate("""[...document.querySelectorAll('button,input[type=submit],[role=button]')]
-          .filter(e=>e.offsetWidth||e.offsetHeight||e.getClientRects().length)
-          .map((e,i)=>({i,text:(e.innerText||e.value||e.getAttribute('aria-label')||'').trim()}))""") or []
-        candidates = [b for b in buttons if re.search(r"enviar|send|regalar|crear regalo", b["text"], re.I)]
-        if not candidates:
-            print("No se identificó un botón de envío claro. No se envió; termina el envío manualmente en la página.")
-            return
-        print("Botones de envío detectados:", candidates)
-        if input("Última confirmación: ¿hacer clic ahora? Escribe ENVIAR: ").strip() != "ENVIAR":
-            print("Cancelado; no se envió nada.")
-            return
-        idx = candidates[0]["i"]
-        client.evaluate(f"""(()=>{{const a=[...document.querySelectorAll('button,input[type=submit],[role=button]')]
-          .filter(e=>e.offsetWidth||e.offsetHeight||e.getClientRects().length); a[{idx}].click(); return true}})()""")
-        print("Se hizo clic en el control identificado. Verifica el resultado en la página.")
+        click_live("Dejar bajo el arbol")
+        print("Se activó «Dejar bajo el árbol». Comprueba el resultado en Abeto.")
     except Exception as exc:
-        print("No se pudo completar la automatización:", exc)
-        print("No se enviaron datos automáticamente. Puedes continuar de forma manual en Abeto.")
-
+        print("Automatización detenida:", exc)
+        print("No se continuó con el envío. Revisa la página; puede haber cambiado su estructura.")
 
 def main() -> None:
     while True:
